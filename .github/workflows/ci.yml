@@ -1,0 +1,61 @@
+
+name: Flutter CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  analyze-and-test:
+    name: Analyze and test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Show Flutter version
+        run: flutter --version
+      - name: Resolve package dependencies
+        run: flutter pub get
+
+      - name: Check package formatting
+        run: dart format --output=none --set-exit-if-changed lib test
+
+      - name: Analyze package
+        run: |
+          dart analyze --fatal-infos lib
+          dart analyze --fatal-infos test
+
+      - name: Test package
+        run: flutter test
+
+      - name: Verify examples
+        run: |
+          set -e
+          for manifest in example/*/pubspec.yaml; do
+            example="$(dirname "$manifest")"
+            echo "Verifying $example"
+            (
+              cd "$example"
+              flutter pub get
+              dart format --output=none --set-exit-if-changed lib test
+              flutter analyze --no-pub
+              flutter test --no-pub
+            )
+          done
