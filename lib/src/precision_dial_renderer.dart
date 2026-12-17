@@ -10,16 +10,20 @@ class PrecisionDialRenderState {
   /// Creates the renderer snapshot for one build.
   const PrecisionDialRenderState({
     required this.value,
+    int? physicalDetent,
     required this.rotationRadians,
     required this.divisionsPerRotation,
     required this.divisionScheme,
     required this.enabled,
-  });
+  }) : physicalDetent = physicalDetent ?? value;
 
   /// Parent-supplied signed cumulative detent position.
   final int value;
 
-  /// Wrapped visual angle in radians, including the configured offset.
+  /// Accepted cumulative physical detents; equals [value] without acceleration.
+  final int physicalDetent;
+
+  /// Wrapped physical visual angle in radians, including the configured offset.
   final double rotationRadians;
 
   /// Number of operational detents per revolution.

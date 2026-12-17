@@ -1,6 +1,6 @@
 name: precision_dial
 description: A reusable, renderer-injectable rotary dial control for Flutter.
-version: 0.1.0
+version: 0.2.0
 
 homepage: https://github.com/rbuck/precision_dial
 repository: https://github.com/rbuck/precision_dial

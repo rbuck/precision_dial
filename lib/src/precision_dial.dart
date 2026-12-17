@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'angular_velocity_tracker.dart';
+import 'detent_acceleration.dart';
 import 'dial_haptics.dart';
 import 'division_scheme.dart';
 import 'precision_dial_renderer.dart';
@@ -18,6 +20,8 @@ class PrecisionDial extends StatefulWidget {
     this.minValue,
     this.maxValue,
     this.onDivisionCrossed,
+    this.acceleration,
+    this.onAccelerationSample,
     this.onCenterPressed,
     this.centerButtonDiameterFraction = 0.45,
     this.centerButtonSemanticLabel = 'Dial center button',
@@ -54,9 +58,16 @@ class PrecisionDial extends StatefulWidget {
   /// Requests a new cumulative value; the parent must rebuild with it.
   final ValueChanged<int> onChanged;
 
-  /// Called once per crossed detent, before the corresponding haptic call.
-  /// All crossings for a sample precede [onChanged].
+  /// Called once per crossed logical detent, including accelerated crossings.
+  /// All crossings for a sample precede [onChanged]. Without acceleration,
+  /// each event precedes its corresponding haptic call.
   final ValueChanged<DialDivisionEvent>? onDivisionCrossed;
+
+  /// Optional velocity-sensitive gain policy; null preserves 1× tracking.
+  final DetentAcceleration? acceleration;
+
+  /// Optional diagnostics for accelerated pointer updates (not semantic steps).
+  final ValueChanged<DetentAccelerationSample>? onAccelerationSample;
 
   /// Optional center button, independent of the surrounding rotary input.
   /// A touch beginning inside this region cannot produce rotary detents.
@@ -77,7 +88,7 @@ class PrecisionDial extends StatefulWidget {
   /// Classification of cumulative detents and rendered scale divisions.
   final DivisionScheme divisionScheme;
 
-  /// Feedback configuration passed to [haptics] for every crossed detent.
+  /// Feedback configuration passed to [haptics] for each physical detent.
   final DialHapticsConfiguration hapticsConfiguration;
 
   /// Feedback dispatcher, independently injectable for tests or applications.
@@ -116,25 +127,52 @@ class _PrecisionDialState extends State<PrecisionDial> {
   /// Authoritative cumulative integer detent position.
   int _reportedValue = 0;
 
+  /// Accepted physical detents, independent of accelerated logical position.
+  int _physicalDetent = 0;
+
+  final _velocityTracker = AngularVelocityTracker(
+    unitsPerRotation: _unitsPerRotation,
+  );
+
   @override
   void initState() {
     super.initState();
     _reportedValue = widget.value;
+    _physicalDetent = widget.value;
   }
 
   @override
   void didUpdateWidget(covariant PrecisionDial oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.divisionsPerRotation != oldWidget.divisionsPerRotation ||
-        widget.rotationOffsetTurns != oldWidget.rotationOffsetTurns) {
+    final resolutionChanged =
+        widget.divisionsPerRotation != oldWidget.divisionsPerRotation;
+    final accelerationToggled =
+        (widget.acceleration == null) != (oldWidget.acceleration == null);
+    final accelerationChanged = widget.acceleration != oldWidget.acceleration;
+    final boundsChanged =
+        widget.minValue != oldWidget.minValue ||
+        widget.maxValue != oldWidget.maxValue;
+    final externalValue =
+        widget.value != _reportedValue &&
+        (widget.value != oldWidget.value || widget.acceleration != null);
+    if (resolutionChanged ||
+        accelerationToggled ||
+        widget.rotationOffsetTurns != oldWidget.rotationOffsetTurns ||
+        (widget.acceleration != null && widget.enabled != oldWidget.enabled)) {
       _resetGesture();
     }
-    if (widget.divisionsPerRotation != oldWidget.divisionsPerRotation ||
-        widget.minValue != oldWidget.minValue ||
-        widget.maxValue != oldWidget.maxValue ||
-        (widget.value != oldWidget.value && widget.value != _reportedValue)) {
+    if (resolutionChanged || accelerationToggled || externalValue) {
+      _physicalDetent = widget.value;
+    }
+    if (resolutionChanged ||
+        boundsChanged ||
+        externalValue ||
+        accelerationToggled) {
       _remainder = 0;
       _reportedValue = widget.value;
+      _velocityTracker.reset();
+    } else if (accelerationChanged) {
+      _velocityTracker.reset();
     }
   }
 
@@ -154,6 +192,7 @@ class _PrecisionDialState extends State<PrecisionDial> {
     if (!widget.enabled) return;
     _remainder = 0;
     _lastAngle = _angleAt(details.localPosition, size);
+    _velocityTracker.reset(details.sourceTimeStamp);
   }
 
   /// Converts the shortest signed angular displacement into detent travel.
@@ -168,6 +207,12 @@ class _PrecisionDialState extends State<PrecisionDial> {
       delta += _unitsPerRotation;
     }
     _lastAngle = angle;
+
+    final acceleration = widget.acceleration;
+    if (acceleration != null) {
+      _onAcceleratedUpdate(delta, details.sourceTimeStamp, acceleration);
+      return;
+    }
 
     // Scale travel instead of dividing the sample grid into detents.
     // This supports division counts that do not divide the grid evenly.
@@ -187,6 +232,104 @@ class _PrecisionDialState extends State<PrecisionDial> {
     _reportValue(_reportedValue + steps);
   }
 
+  /// Rounds at the physical detent grid, then applies integer logical gain.
+  void _onAcceleratedUpdate(
+    int delta,
+    Duration? timestamp,
+    DetentAcceleration acceleration,
+  ) {
+    final sample = _velocityTracker.sample(
+      delta: delta,
+      timestamp: timestamp,
+      policy: acceleration,
+    );
+    final multiplier = sample.multiplier;
+    final lower = widget.minValue;
+    final upper = widget.maxValue;
+
+    // A final partial logical jump still consumes one physical detent. Clip
+    // physical travel before rounding so overshoot cannot accumulate.
+    var travel = _remainder + delta * widget.divisionsPerRotation;
+    if (lower != null) {
+      final distance = _reportedValue - lower;
+      final limit = _ceilDivide(distance, multiplier);
+      travel = math.max(travel, -limit * _unitsPerRotation);
+    }
+    if (upper != null) {
+      final distance = upper - _reportedValue;
+      final limit = _ceilDivide(distance, multiplier);
+      travel = math.min(travel, limit * _unitsPerRotation);
+    }
+    final shifted = travel + _unitsPerRotation ~/ 2;
+    final steps = (shifted - shifted % _unitsPerRotation) ~/ _unitsPerRotation;
+    _remainder = travel - steps * _unitsPerRotation;
+
+    var next = _reportedValue + steps * multiplier;
+    if (lower != null) next = math.max(lower, next);
+    if (upper != null) next = math.min(upper, next);
+
+    // Discard residual travel when physically arriving at a hard stop,
+    // including a partial logical jump. Reverse travel starts immediately.
+    if ((steps < 0 && next == lower) || (steps > 0 && next == upper)) {
+      _remainder = 0;
+    }
+    _reportAccelerated(next, steps, multiplier);
+    widget.onAccelerationSample?.call(
+      DetentAccelerationSample(
+        motion: sample.motion,
+        multiplier: multiplier,
+        physicalSteps: steps,
+        physicalDetent: _physicalDetent,
+        logicalValue: _reportedValue,
+      ),
+    );
+  }
+
+  int _ceilDivide(int numerator, int denominator) =>
+      numerator ~/ denominator + (numerator % denominator == 0 ? 0 : 1);
+
+  /// Emits every accepted logical crossing but only one haptic per physical
+  /// detent. The two coordinate systems coincide until gain is applied.
+  void _reportAccelerated(int nextValue, int steps, int multiplier) {
+    if (nextValue == _reportedValue) return;
+
+    final direction = steps.sign;
+    var logical = _reportedValue;
+    for (var i = 0; i < steps.abs(); i++) {
+      final destination = direction > 0
+          ? math.min(nextValue, logical + multiplier)
+          : math.max(nextValue, logical - multiplier);
+      final onCrossed = widget.onDivisionCrossed;
+      if (onCrossed != null) {
+        for (
+          var detent = logical + direction;
+          direction > 0 ? detent <= destination : detent >= destination;
+          detent += direction
+        ) {
+          onCrossed(
+            DialDivisionEvent(
+              detent: detent,
+              level: widget.divisionScheme.classify(detent),
+              direction: direction,
+            ),
+          );
+        }
+      }
+      logical = destination;
+      _physicalDetent += direction;
+      widget.haptics.trigger(
+        DialDivisionEvent(
+          detent: _physicalDetent,
+          level: widget.divisionScheme.classify(_physicalDetent),
+          direction: direction,
+        ),
+        widget.hapticsConfiguration,
+      );
+    }
+    _reportedValue = nextValue;
+    widget.onChanged(nextValue);
+  }
+
   /// Applies one accessibility detent within the inclusive travel bounds.
   void _step(int direction) {
     final next = widget.value + direction;
@@ -196,7 +339,11 @@ class _PrecisionDialState extends State<PrecisionDial> {
       return;
     }
     _resetGesture();
-    _reportValue(next);
+    if (widget.acceleration == null) {
+      _reportValue(next);
+    } else {
+      _reportAccelerated(next, direction, 1);
+    }
   }
 
   /// Reports each crossed integer detent and its corresponding feedback.
@@ -225,6 +372,7 @@ class _PrecisionDialState extends State<PrecisionDial> {
   void _resetGesture() {
     _lastAngle = null;
     _remainder = 0;
+    _velocityTracker.reset();
   }
 
   /// Ends a gesture and discards unreported fractional travel.
@@ -232,10 +380,15 @@ class _PrecisionDialState extends State<PrecisionDial> {
 
   @override
   Widget build(BuildContext context) {
+    final physicalDetent =
+        widget.acceleration != null && widget.value == _reportedValue
+        ? _physicalDetent
+        : widget.value;
     final state = PrecisionDialRenderState(
       value: widget.value,
+      physicalDetent: physicalDetent,
       rotationRadians:
-          ((widget.value % widget.divisionsPerRotation) /
+          ((physicalDetent % widget.divisionsPerRotation) /
                   widget.divisionsPerRotation +
               widget.rotationOffsetTurns) %
           1 *

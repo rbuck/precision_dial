@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-EXAMPLES := generic grad_based
+EXAMPLES := generic grad_based acceleration
 
 #:help: help           | Displays the GNU makefile help
 .PHONY: help
@@ -57,6 +57,11 @@ run-generic:
 .PHONY: run-grad_based
 run-grad_based:
 	@cd example/grad_based && if [ ! -d android ]; then flutter create --platforms android --project-name precision_dial_grad_example .; fi && flutter run
+
+#:help: run-acceleration | Runs the velocity acceleration laboratory
+.PHONY: run-acceleration
+run-acceleration:
+	@cd example/acceleration && if [ ! -d android ]; then flutter create --platforms android --project-name precision_dial_acceleration_example .; fi && flutter run
 
 #:help: clean          | Cleans generated Flutter build files
 .PHONY: clean

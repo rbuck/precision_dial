@@ -42,7 +42,9 @@ class DialHapticsConfiguration {
 /// Injectable feedback boundary. Implementations should not throw into input
 /// handling if a platform does not support haptics.
 abstract interface class DialHaptics {
-  /// Processes one crossed detent with the supplied feedback configuration.
+  /// Processes one physical detent with the supplied feedback configuration.
+  /// With acceleration enabled, [event] uses cumulative physical coordinates,
+  /// not the accelerated logical value.
   void trigger(DialDivisionEvent event, DialHapticsConfiguration configuration);
 }
 

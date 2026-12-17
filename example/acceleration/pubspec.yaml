@@ -1,0 +1,18 @@
+name: precision_dial_acceleration_example
+description: Velocity-sensitive PrecisionDial tuning example.
+publish_to: none
+
+environment:
+  sdk: ">=3.8.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  precision_dial:
+    path: ../../
+  material_ui: ^1.14.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

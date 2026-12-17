@@ -167,6 +167,7 @@ class _PrecisionDialPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _PrecisionDialPainter oldDelegate) {
     return oldDelegate.state.value != state.value ||
+        oldDelegate.state.rotationRadians != state.rotationRadians ||
         oldDelegate.state.divisionsPerRotation != state.divisionsPerRotation ||
         oldDelegate.state.divisionScheme.majorInterval !=
             state.divisionScheme.majorInterval ||

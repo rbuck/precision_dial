@@ -19,6 +19,8 @@ interpretation of detent values to the application.
   with major and optional secondary-major classifications.
 - **Precise tracking** — quantized angular samples and integer accumulation of
   fractional detent travel within each gesture.
+- **Optional acceleration** — configurable integer gain based on angular
+  velocity, with hysteresis and immediate fine control on reversal.
 - **Travel limits** — independently optional inclusive lower and upper bounds;
   blocked travel is discarded rather than accumulated at a hard stop.
 - **Haptic feedback** — independently configurable feedback strengths and an
@@ -41,7 +43,8 @@ precision_dial/
 ├── test/
 ├── example/
 │   ├── generic/
-│   └── grad_based/
+│   ├── grad_based/
+│   └── acceleration/
 ├── Makefile
 ├── pubspec.yaml
 ├── analysis_options.yaml
@@ -58,8 +61,14 @@ needed.
 
 ## Installation
 
-The current package is configured for local development (`publish_to: none`).
-For an application in a sibling directory, add a local path dependency:
+Install the published package with:
+
+```bash
+flutter pub add precision_dial
+```
+
+Or declare a compatible version in your application's `pubspec.yaml`.
+For local development with sibling repositories, use a path dependency:
 
 ```yaml
 dependencies:
@@ -68,11 +77,8 @@ dependencies:
 ```
 
 Adjust the path relative to the application's `pubspec.yaml`, then run
-`flutter pub get`. Both included examples already use the appropriate
+`flutter pub get`. The included examples already use the appropriate
 `../../` path.
-
-After the package is published to pub.dev, applications can use a normal
-versioned dependency instead. No public package availability is assumed here.
 
 ## Basic usage
 
@@ -109,8 +115,10 @@ validation of programmatic inputs, and persistence.
 
 Clockwise motion increases the cumulative value, and counterclockwise motion
 decreases it. A revolution crosses `divisionsPerRotation` detents (60 by
-default). The visual angle is derived from the supplied value modulo the
-division count, plus the optional `rotationOffsetTurns`.
+default). Without acceleration, the visual angle is derived from the
+supplied value modulo the division count, plus the optional
+`rotationOffsetTurns`. With acceleration, it follows accepted physical
+detents instead.
 
 | Configuration | Travel |
 | --- | --- |
@@ -145,8 +153,77 @@ The widget does not demand that the number of detents divide the internal
 angular resolution exactly. A gradian-based configuration, for example, can
 use 50 detents per revolution (eight gradians per detent).
 
-There is no velocity-dependent acceleration or inertial spinning in the
-current implementation.
+### Velocity-sensitive detent scaling
+
+Acceleration is opt-in. Omit `acceleration` (or set it to null) to retain the
+original 1× behavior. A profile selects how many logical detents each
+physical detent advances at a given angular speed.
+
+```dart
+final acceleration = ThresholdAcceleration(
+  tiers: const [
+    AccelerationTier(enterVelocity: 100, exitVelocity: 80, multiplier: 2),
+    AccelerationTier(enterVelocity: 200, exitVelocity: 160, multiplier: 3),
+    AccelerationTier(enterVelocity: 340, exitVelocity: 280, multiplier: 10),
+  ],
+  smoothingWindow: const Duration(milliseconds: 60),
+  inactivityTimeout: const Duration(milliseconds: 180),
+);
+```
+
+Pass the profile to `PrecisionDial(acceleration: acceleration, ...)`.
+These velocities are in gradians per second (400 grad = one revolution),
+independent of the configured division count. The thresholds and gains are
+illustrative settings for tuning on a device, not universal defaults.
+
+| Enter velocity | Exit velocity | Gain |
+| ---: | ---: | ---: |
+| Below 100 grad/s from rest | — | 1× |
+| 100 grad/s | 80 grad/s | 2× |
+| 200 grad/s | 160 grad/s | 3× |
+| 340 grad/s | 280 grad/s | 10× |
+
+Entry occurs at or above the enter velocity; an active tier is retained
+until speed falls to or below its exit velocity. The thresholds and
+multipliers must increase strictly. An empty profile selects 1×. The
+profile is immutable and compares by value so an equivalent profile may be
+recreated by a controlled parent without resetting motion history.
+
+The widget estimates angular velocity from monotonic source pointer timestamps
+with integer arithmetic and time-weighted smoothing. Fractional angular
+travel is accumulated and rounded on the physical detent grid before applying
+gain. The current sample's multiplier applies to physical detents emitted by
+that sample; already-emitted detents are never rescaled.
+
+The first movement, a reversal, a new gesture, missing/nonmonotonic timing,
+and a pause of at least the inactivity timeout start at 1×. Semantic
+increase/decrease actions always move exactly one logical detent. There is
+no inertial spinning after release. A hard stop discards blocked travel and
+a last accelerated detent may advance by fewer than the selected multiplier
+to reach the bound exactly.
+
+Logical and physical positions are independent while acceleration is enabled.
+The physical wheel and haptic feedback move at the accepted physical detent
+rate; the parent-controlled value changes at the logical rate. The physical
+position persists across gestures while the same widget state exists.
+Restoring a new external value, changing division resolution, or toggling
+acceleration on/off establishes a canonical angle from the supplied logical
+value. Physical position is not persisted independently by the package.
+
+Implement or extend `DetentAcceleration` for a custom stateless positive
+integer gain policy. Its `multiplierFor` method receives a `DetentMotion`
+with filtered angular speed, direction, and the preceding multiplier. The
+dial controls timing, direction resets, arithmetic, and limits independently
+of the policy.
+
+For tuning, supply `onAccelerationSample` to receive a diagnostic snapshot
+after each accelerated pointer update, including speed, selected gain,
+accepted physical steps, physical position, and requested logical value.
+This callback is not invoked for semantic actions or ordinary unaccelerated
+tracking.
+
+See the [acceleration laboratory](example/acceleration/README.md) for an
+interactive example.
 
 ### Optional center button
 
@@ -189,9 +266,16 @@ choose intervals that divide the number of detents per revolution.
 
 Each crossed detent produces a `DialDivisionEvent` containing the new detent,
 its level, and its signed direction (+1 or -1). A single pointer update can
-cross several detents: `onDivisionCrossed` and the configured haptics receive
-each event in traversal order, before a single `onChanged` notification with
-the final value for that update.
+cross several detents: `onDivisionCrossed` reports every crossed **logical**
+detent in order before a single `onChanged` notification with the final
+value for that update.
+
+Haptic dispatch receives an event for each accepted **physical** detent,
+classified by its cumulative physical position. Without acceleration the
+logical and physical events are identical, and each crossing is reported
+immediately before its haptic. With acceleration, logical crossings for
+one physical step precede its single haptic call; the intervening logical
+detents do not produce extra vibration.
 
 ```dart
 const DialHapticsConfiguration(
@@ -236,9 +320,9 @@ values.
 ### Custom renderers
 
 Implement `PrecisionDialRenderer` and supply it to `PrecisionDial.renderer`.
-Its `build` method receives an immutable `PrecisionDialRenderState` (value,
-wrapped visual angle in radians, division count, division scheme, and enabled
-state) and the theme.
+Its `build` method receives an immutable `PrecisionDialRenderState` (logical
+value, cumulative `physicalDetent`, wrapped physical visual angle in radians,
+division count, division scheme, and enabled state) and the theme.
 
 A renderer can delegate to `CanvasPrecisionDialRenderer` and add decoration,
 or replace the drawing pipeline with a custom painter, textures, or
@@ -254,6 +338,7 @@ composition.
 | --- | --- |
 | [Generic](example/generic/README.md) | Interactive division, haptic, material, renderer, and event showcase |
 | [Grad-based](example/grad_based/README.md) | Integer conversion between millimeters, detents, and cumulative gradians |
+| [Acceleration](example/acceleration/README.md) | Interactive tuning of thresholds, integer gain, smoothing, and hard stops |
 
 ### Running the examples
 
@@ -262,9 +347,10 @@ From the root of the repository:
 ```bash
 make run-generic
 make run-grad_based
+make run-acceleration
 ```
 
-These targets generate missing Android runners. To generate both explicitly:
+These targets generate missing Android runners. To generate all three explicitly:
 
 ```bash
 make android
@@ -279,6 +365,7 @@ Android device or start an emulator before running the examples.
 | --- | --- |
 | Gesture recognition and detent tracking | Domain units and value conversion |
 | Optional inclusive input bounds | Configuration and programmatic validation |
+| Angular velocity and optional acceleration | Gain policy and domain-specific units |
 | Division events and default haptics | Custom feedback and center button actions |
 | Semantic rotary adjustment | Application-specific accessibility labels |
 | Theme and renderer state | Persistence and application layout |
@@ -307,7 +394,7 @@ flutter test --coverage
 The coverage command generates `coverage/lcov.info`. The package test suite
 exercises division classification, tracking and limits, semantic actions,
 event ordering, center-button isolation, haptic dispatch, theme copying, and
-renderer state. See [test/README.md](test/README.md) for details.
+renderer state, timing, and accelerated detent scaling. See [test/README.md](test/README.md) for details.
 
 Run example-specific tests from their respective application directories:
 
