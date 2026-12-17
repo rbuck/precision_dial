@@ -6,7 +6,7 @@ The following demonstration applications illustrate the capabilities of the `pre
 | --- | --- |
 | [Generic](generic/) | Interactive showcase of rotary divisions, haptic feedback, themes, custom rendering, and detent events. |
 | [Grad-based](grad_based/) | Decimal instrument configuration demonstrating integer conversion between detents, millimeters, and gradians. |
-| [Acceleration](acceleration/) | Adjustable velocity thresholds, multiplier, smoothing, and hard-stop testing. |
+| [Acceleration](acceleration/) | Adjustable velocity thresholds, multiplier, smoothing, hard stops, and haptic cadence. |
 
 ## Running the examples
 

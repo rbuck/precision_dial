@@ -24,7 +24,7 @@ interpretation of detent values to the application.
 - **Travel limits** — independently optional inclusive lower and upper bounds;
   blocked travel is discarded rather than accumulated at a hard stop.
 - **Haptic feedback** — independently configurable feedback strengths and an
-  injectable feedback implementation.
+  injectable feedback implementation, including optional cadence throttling.
 - **Custom rendering** — fixed outer scale, rotating inner disc, configurable
   theme, and an application-defined renderer extension point.
 - **Optional center button** — an independent circular tap target.
@@ -48,6 +48,7 @@ precision_dial/
 ├── Makefile
 ├── pubspec.yaml
 ├── analysis_options.yaml
+├── ARCHITECTURE.md
 ├── CHANGELOG.md
 ├── LICENSE
 └── README.md
@@ -58,6 +59,10 @@ The `test/` directory contains the package's unit and widget tests.
 The `example/` directory contains independent demonstration applications
 and their widget tests. Android runner projects are generated locally when
 needed.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for module boundaries, state invariants,
+extension contracts, callback ordering, and the design decisions that guide
+future changes.
 
 ## Installation
 
@@ -289,11 +294,64 @@ const DialHapticsConfiguration(
 The default `FlutterDialHaptics` maps these strengths to selection clicks,
 medium impacts, and heavy impacts. `off` disables a level; `enabled: false`
 suppresses all default platform feedback. Actual feedback depends on the
-device and operating system.
+device and operating system. Platform and missing-plugin failures are treated
+as best-effort feedback by the default dispatcher.
 
 Supply a custom `DialHaptics` implementation to record or route feedback
 events. It receives the configuration even when feedback is disabled and is
 responsible for respecting that configuration and handling platform errors.
+
+### Optional haptic cadence management
+
+Rapid physical rotation may request more feedback pulses than a device can
+reproduce distinctly. Wrap the existing dispatcher with
+`ThrottledDialHaptics` to bound the dispatch cadence without changing input
+or visual behavior:
+
+```dart
+// Retain one dispatcher in the application's State, not inside build().
+final dialHaptics = ThrottledDialHaptics(
+  delegate: const FlutterDialHaptics(),
+  minimumInterval: const Duration(milliseconds: 40),
+  minimumMinorInterval: const Duration(milliseconds: 80),
+);
+```
+
+Provide this instance as `PrecisionDial(haptics: dialHaptics, ...)`.
+The wrapper is optional; omitting it preserves unrestricted platform
+dispatch.
+
+- `minimumInterval` is the minimum time between all accepted haptic
+  requests, including major and secondary-major events.
+- `minimumMinorInterval` is the time since the last forwarded request
+  required to forward a minor event. It defaults to twice the general
+  interval; set it equal to the general interval for uniform throttling.
+- Requests received during their cooldown are discarded synchronously,
+  not queued, delayed, or replayed. The next eligible request after a
+  pause is forwarded immediately.
+- Disabled or off feedback is not forwarded and consumes no cooldown.
+- Major and secondary-major events have more opportunities to pass the
+  gate, not guaranteed priority: an event arriving within the global
+  cooldown is still discarded.
+
+Both intervals must be nonnegative, and the minor interval must be at least
+the general interval. Zero for both is an unrestricted cadence. The clock
+defaults to monotonic elapsed time from a stopwatch; tests can inject a
+clock for deterministic results.
+
+The wrapper is stateful. Reuse one instance for a dial across controlled
+value rebuilds so it retains its last forwarded timestamp. Sharing a
+dispatcher across dials intentionally shares the cadence. Changing the
+cadence configuration may be done by creating a new instance.
+
+Throttling is independent of the acceleration profile, logical event
+callbacks, and rendering. It can also be used with a custom `DialHaptics`
+delegate. It measures submitted feedback requests rather than physical
+vibration completion, which is not confirmed by the Flutter haptic API.
+
+The [acceleration laboratory](example/acceleration/README.md) compares
+unrestricted dispatch with 25, 40, and 60 ms intervals, optionally favoring
+higher divisions.
 
 ## Appearance and rendering
 
@@ -338,7 +396,7 @@ composition.
 | --- | --- |
 | [Generic](example/generic/README.md) | Interactive division, haptic, material, renderer, and event showcase |
 | [Grad-based](example/grad_based/README.md) | Integer conversion between millimeters, detents, and cumulative gradians |
-| [Acceleration](example/acceleration/README.md) | Interactive tuning of thresholds, integer gain, smoothing, and hard stops |
+| [Acceleration](example/acceleration/README.md) | Interactive tuning of acceleration, hard stops, and haptic cadence |
 
 ### Running the examples
 
@@ -366,7 +424,7 @@ Android device or start an emulator before running the examples.
 | Gesture recognition and detent tracking | Domain units and value conversion |
 | Optional inclusive input bounds | Configuration and programmatic validation |
 | Angular velocity and optional acceleration | Gain policy and domain-specific units |
-| Division events and default haptics | Custom feedback and center button actions |
+| Division events, haptic dispatch, and optional cadence | Feedback preference, custom delegates, and center button actions |
 | Semantic rotary adjustment | Application-specific accessibility labels |
 | Theme and renderer state | Persistence and application layout |
 
@@ -394,7 +452,8 @@ flutter test --coverage
 The coverage command generates `coverage/lcov.info`. The package test suite
 exercises division classification, tracking and limits, semantic actions,
 event ordering, center-button isolation, haptic dispatch, theme copying, and
-renderer state, timing, and accelerated detent scaling. See [test/README.md](test/README.md) for details.
+renderer state, timing, accelerated detent scaling, and haptic cadence. See
+[test/README.md](test/README.md) for details.
 
 Run example-specific tests from their respective application directories:
 

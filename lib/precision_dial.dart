@@ -10,3 +10,4 @@ export 'src/precision_dial.dart';
 export 'src/precision_dial_renderer.dart';
 export 'src/precision_dial_theme.dart';
 export 'src/rendering/default_precision_dial_renderer.dart';
+export 'src/throttled_dial_haptics.dart';

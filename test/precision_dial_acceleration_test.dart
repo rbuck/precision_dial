@@ -52,6 +52,7 @@ class _Fixture {
     int? max,
     bool accelerated = true,
     bool enabled = true,
+    DialHaptics? dispatcher,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -72,7 +73,7 @@ class _Fixture {
               acceleration: accelerated ? _profile() : null,
               onDivisionCrossed: events.add,
               onAccelerationSample: samples.add,
-              haptics: haptics,
+              haptics: dispatcher ?? haptics,
               renderer: renderer,
             ),
           ),
@@ -156,6 +157,96 @@ void main() {
     expect(fixture.renderer.state.physicalDetent, 3);
     expect(fixture.haptics.events.last.direction, -1);
     _detector(tester).onPanCancel!();
+  });
+
+  for (final accelerated in [false, true]) {
+    testWidgets('cadence does not affect detent tracking ($accelerated)', (
+      tester,
+    ) async {
+      final fixture = _Fixture();
+      var now = Duration.zero;
+      final dispatcher = ThrottledDialHaptics(
+        delegate: fixture.haptics,
+        clock: () => now,
+      );
+      await fixture.mount(
+        tester,
+        accelerated: accelerated,
+        max: accelerated ? 23 : 4,
+        dispatcher: dispatcher,
+      );
+      _start(tester, 0, 0);
+      now = const Duration(milliseconds: 20);
+      _move(tester, 1, 20);
+      await tester.pump();
+      now = const Duration(milliseconds: 40);
+      _move(tester, 2, 40);
+      await tester.pump();
+      now = const Duration(milliseconds: 80);
+      _move(tester, 4, 80);
+      await tester.pump();
+      final limit = accelerated ? 23 : 4;
+      expect(fixture.value, limit);
+      expect(fixture.renderer.state.physicalDetent, 4);
+      expect(
+        fixture.events.map((event) => event.detent),
+        List.generate(limit, (i) => i + 1),
+      );
+      expect(fixture.haptics.events.map((event) => event.detent), [1, 4]);
+
+      // Further motion is blocked; immediate 1× reversal still works even
+      // if the next haptic is throttled.
+      now = const Duration(milliseconds: 90);
+      _move(tester, 5, 90);
+      await tester.pump();
+      expect(fixture.value, limit);
+      now = const Duration(milliseconds: 100);
+      _move(tester, 4, 100);
+      await tester.pump();
+      expect(fixture.value, limit - 1);
+      expect(fixture.renderer.state.physicalDetent, 3);
+      expect(fixture.haptics.events.map((event) => event.detent), [1, 4]);
+      _detector(tester).onPanCancel!();
+    });
+  }
+
+  testWidgets('sustained accelerated input preserves travel and cadence', (
+    tester,
+  ) async {
+    final fixture = _Fixture();
+    var now = Duration.zero;
+    final dispatcher = ThrottledDialHaptics(
+      delegate: fixture.haptics,
+      minimumMinorInterval: const Duration(milliseconds: 40),
+      clock: () => now,
+    );
+    await fixture.mount(tester, dispatcher: dispatcher);
+    final detector = _detector(tester);
+    _start(tester, 0, 0);
+
+    // 100 revolutions at 40 physical detents per turn, with 2 ms sample
+    // spacing (simulated time). No wall-clock performance assertion.
+    for (var i = 1; i <= 4000; i++) {
+      now = Duration(milliseconds: i * 2);
+      final point = _point((i % 40).toDouble());
+      detector.onPanUpdate!(
+        DragUpdateDetails(
+          globalPosition: point,
+          localPosition: point,
+          sourceTimeStamp: now,
+        ),
+      );
+    }
+    await tester.pump();
+    expect(fixture.value, 39991);
+    expect(fixture.renderer.state.physicalDetent, 4000);
+    expect(fixture.events, hasLength(39991));
+    expect(fixture.events.first.detent, 1);
+    expect(fixture.events.last.detent, 39991);
+    expect(fixture.haptics.events, hasLength(200));
+    detector.onPanCancel!();
+    await tester.pump(const Duration(seconds: 1));
+    expect(fixture.haptics.events, hasLength(200));
   });
 
   for (final direction in [-1, 1]) {

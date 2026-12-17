@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Visual parameters consumed by the default renderer.
+/// Visual parameters supplied to a renderer.
+///
+/// The default Canvas renderer uses the colors and ring widths. Its tick
+/// lengths are fixed; the tick-length fields are available to custom renderers.
 ///
 /// This is deliberately independent of application ThemeData. Applications
 /// may derive these values from their own theme or supply a complete renderer.

@@ -29,9 +29,34 @@ class _AccelerationPageState extends State<_AccelerationPage> {
   int _thresholdScale = 100;
   int _coarseGain = 10;
   int _smoothingMs = 60;
+  int _hapticIntervalMs = 0;
+  bool _prioritizeMajor = true;
+  late _CountingHaptics _requestedHaptics;
+  late _CountingHaptics _forwardedHaptics;
   bool _accelerated = true;
   bool _bounded = true;
   DetentAccelerationSample? _sample;
+
+  @override
+  void initState() {
+    super.initState();
+    _configureHaptics();
+  }
+
+  // Cadence and counters survive ordinary controlled-value rebuilds.
+  // Changing the profile or resetting the instrument starts a fresh session.
+  void _configureHaptics() {
+    _forwardedHaptics = _CountingHaptics(const FlutterDialHaptics());
+    final interval = Duration(milliseconds: _hapticIntervalMs);
+    final DialHaptics dispatcher = _hapticIntervalMs == 0
+        ? _forwardedHaptics
+        : ThrottledDialHaptics(
+            delegate: _forwardedHaptics,
+            minimumInterval: interval,
+            minimumMinorInterval: _prioritizeMajor ? null : interval,
+          );
+    _requestedHaptics = _CountingHaptics(dispatcher);
+  }
 
   int _scaled(int velocity) => velocity * _thresholdScale ~/ 100;
 
@@ -69,6 +94,7 @@ class _AccelerationPageState extends State<_AccelerationPage> {
               _value = 0;
               _resetGeneration++;
               _sample = null;
+              _configureHaptics();
             }),
             icon: const Icon(Icons.restart_alt),
           ),
@@ -91,6 +117,7 @@ class _AccelerationPageState extends State<_AccelerationPage> {
                 key: ValueKey(_resetGeneration),
                 value: _value,
                 onChanged: (value) => setState(() => _value = value),
+                haptics: _requestedHaptics,
                 acceleration: _accelerated ? _policy : null,
                 onAccelerationSample: (sample) =>
                     setState(() => _sample = sample),
@@ -110,6 +137,37 @@ class _AccelerationPageState extends State<_AccelerationPage> {
             Text('Gain: ${sample?.multiplier ?? 1}×'),
             Text('Physical detent: ${sample?.physicalDetent ?? '—'}'),
             Text('Accepted physical steps: ${sample?.physicalSteps ?? 0}'),
+            Text('Haptic requests: ${_requestedHaptics.requests}'),
+            Text('Haptic forwarded: ${_forwardedHaptics.requests}'),
+            const Divider(),
+            const Text('Haptic cadence'),
+            DropdownButton<int>(
+              key: const ValueKey('haptic-cadence'),
+              value: _hapticIntervalMs,
+              items: const [
+                DropdownMenuItem(value: 0, child: Text('Unrestricted')),
+                DropdownMenuItem(value: 25, child: Text('25 ms')),
+                DropdownMenuItem(value: 40, child: Text('40 ms')),
+                DropdownMenuItem(value: 60, child: Text('60 ms')),
+              ],
+              onChanged: (value) {
+                if (value == null || value == _hapticIntervalMs) return;
+                setState(() {
+                  _hapticIntervalMs = value;
+                  _configureHaptics();
+                });
+              },
+            ),
+            SwitchListTile(
+              title: const Text('Favor major and secondary-major feedback'),
+              value: _prioritizeMajor,
+              onChanged: _hapticIntervalMs == 0
+                  ? null
+                  : (value) => setState(() {
+                      _prioritizeMajor = value;
+                      _configureHaptics();
+                    }),
+            ),
             const Divider(),
             SwitchListTile(
               title: const Text('Velocity acceleration'),
@@ -162,5 +220,26 @@ class _AccelerationPageState extends State<_AccelerationPage> {
         ),
       ),
     );
+  }
+}
+
+// Example-only instrumentation. Counts forwarded requests, not vibrations
+// confirmed by the device; the platform API does not expose that information.
+class _CountingHaptics implements DialHaptics {
+  _CountingHaptics(this.delegate);
+
+  final DialHaptics delegate;
+  int requests = 0;
+
+  @override
+  void trigger(
+    DialDivisionEvent event,
+    DialHapticsConfiguration configuration,
+  ) {
+    if (configuration.enabled &&
+        configuration.strengthFor(event.level) != DialHapticStrength.off) {
+      requests++;
+    }
+    delegate.trigger(event, configuration);
   }
 }

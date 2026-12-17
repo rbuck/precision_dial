@@ -64,11 +64,23 @@ class FlutterDialHaptics implements DialHaptics {
       case DialHapticStrength.off:
         return;
       case DialHapticStrength.light:
-        unawaited(HapticFeedback.selectionClick());
+        unawaited(_ignorePlatformFailure(HapticFeedback.selectionClick()));
       case DialHapticStrength.medium:
-        unawaited(HapticFeedback.mediumImpact());
+        unawaited(_ignorePlatformFailure(HapticFeedback.mediumImpact()));
       case DialHapticStrength.strong:
-        unawaited(HapticFeedback.heavyImpact());
+        unawaited(_ignorePlatformFailure(HapticFeedback.heavyImpact()));
+    }
+  }
+
+  // Feedback is best-effort. A missing or unsupported platform implementation
+  // must not leak an unhandled asynchronous error into rotary interaction.
+  Future<void> _ignorePlatformFailure(Future<void> feedback) async {
+    try {
+      await feedback;
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
     }
   }
 }

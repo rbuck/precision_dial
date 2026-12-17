@@ -1,6 +1,7 @@
 # Acceleration Laboratory
 
-This example demonstrates optional velocity-sensitive detent scaling.
+This example demonstrates optional velocity-sensitive detent scaling and haptic
+cadence management.
 Turn the dial slowly for precise adjustment, then spin it faster for larger
 logical jumps without increasing the rendered wheel's rotation rate.
 
@@ -31,13 +32,26 @@ The velocity filter uses a 60 ms smoothing time constant and resets after
 - **Coarse gain:** set the multiplier of the fastest tier.
 - **Smoothing:** adjust the velocity filter's time constant; zero uses
   instantaneous velocity.
-- **Reset position:** reset both logical and physical position to zero.
+- **Haptic cadence:** choose unrestricted feedback or minimum intervals of
+  25, 40, or 60 ms. Unrestricted is the initial setting for comparison.
+- **Favor major and secondary-major feedback:** when cadence is limited, use
+  twice the selected interval for minor events, leaving more opportunities
+  for higher divisions. Turn this off for a uniform interval across levels.
+- **Reset position:** reset both logical and physical position to zero and
+  restart the haptic counters and cooldown.
 
 The primary readout is the controlled logical detent value. The last pointer
 sample displays filtered angular velocity, selected multiplier, cumulative
 physical detent, and accepted physical steps. At a hard stop, the selected
 multiplier need not equal the actual logical jump. The diagnostics describe
 pointer updates, not programmatic or accessibility changes.
+
+Haptic counters show eligible physical feedback requests and requests
+forwarded to the platform dispatcher. The difference is the number dropped
+by throttling. They do not measure whether the device actually vibrated.
+Changing cadence or priority resets the counters and retains the selected
+logical dial value. Unlike the acceleration diagnostics, the haptic counters
+also include semantic adjustment requests.
 
 ## Physical testing
 
@@ -50,6 +64,25 @@ pointer updates, not programmatic or accessibility changes.
    Reverse and check that blocked travel has not accumulated.
 6. Adjust threshold scale, coarse gain, and smoothing to find a comfortable
    profile for the device. Compare tests with acceleration disabled.
+
+### Haptic cadence comparison
+
+Keep the preferred acceleration profile fixed (for example 10× coarse gain,
+60 or 90 ms smoothing, threshold scale 100%). For each cadence setting:
+
+1. Reset position and counters.
+2. Rotate slowly, then spin quickly toward the upper hard stop.
+3. Compare whether minor pulses are distinct, major pulses remain perceptible,
+   and feedback stops when rotation stops.
+4. Reverse at the bound and return to fine motion. Observe whether fine
+   feedback resumes as the cooldown expires.
+5. Compare requested and forwarded counts. Unrestricted mode should forward
+   all eligible requests; throttled mode should forward fewer during rapid
+   rotation. A forwarded request does not establish physical playback.
+
+First compare 25, 40, and 60 ms with higher-division preference enabled.
+Then compare the best interval with that preference disabled. Repeat with
+acceleration disabled to verify cadence is independent of logical gain.
 
 The package has no knowledge of domain units; applications choose the base
 increment and acceleration profile independently.
@@ -81,7 +114,8 @@ flutter analyze
 ```
 
 The widget test checks the profile, controlled value, diagnostic readout,
-and reset action. The package tests cover timestamp-driven velocity,
-hysteresis, physical/logical detents, limits, and direction changes.
+reset action, and stable haptic dispatcher configuration across parent
+rebuilds. The package tests cover timestamp-driven velocity, hysteresis,
+physical/logical detents, limits, direction changes, and cadence.
 
 See the [package README](../../README.md) for the complete API overview.

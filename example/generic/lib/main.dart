@@ -176,7 +176,9 @@ class _DialLaboratoryPageState extends State<DialLaboratoryPage> {
               display: 'Every $_major',
               onChanged: (v) => setState(() {
                 _major = v.round();
-                if (_secondaryEnabled && _secondary % _major != 0) {
+                if (_secondary % _major != 0 ||
+                    _secondary < _major * 2 ||
+                    _secondary > _major * 6) {
                   _secondary = _major * 3;
                 }
               }),

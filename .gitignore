@@ -8,8 +8,8 @@ coverage/
 .flutter-plugins-dependencies
 
 # Generated Android example runners
-/examples/*/android/
-/examples/*/.metadata
+/example/*/android/
+/example/*/.metadata
 
 # Library
 *.lock

@@ -72,4 +72,36 @@ void main() {
     await tester.pump();
     expect(calls, isEmpty);
   });
+
+  testWidgets('unavailable platform haptics do not leak asynchronous errors', (
+    tester,
+  ) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+    const haptics = FlutterDialHaptics();
+    const configuration = DialHapticsConfiguration();
+
+    for (final exception in [
+      MissingPluginException('No haptic implementation'),
+      PlatformException(code: 'unsupported'),
+    ]) {
+      var calls = 0;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        calls++;
+        throw exception;
+      });
+      for (final level in DialDivisionLevel.values) {
+        haptics.trigger(
+          DialDivisionEvent(detent: 1, level: level, direction: 1),
+          configuration,
+        );
+      }
+      await tester.pump();
+      expect(calls, 3);
+      expect(tester.takeException(), isNull);
+    }
+  });
 }

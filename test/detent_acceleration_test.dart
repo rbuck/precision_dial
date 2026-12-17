@@ -21,7 +21,17 @@ int _gain(DetentAcceleration policy, int velocity, int previous) =>
     );
 
 class _FixedAcceleration extends DetentAcceleration {
-  const _FixedAcceleration(this.multiplier);
+  const _FixedAcceleration(
+    this.multiplier, {
+    this.smoothingWindow = const Duration(milliseconds: 60),
+    this.inactivityTimeout = const Duration(milliseconds: 180),
+  });
+
+  @override
+  final Duration smoothingWindow;
+
+  @override
+  final Duration inactivityTimeout;
 
   final int multiplier;
 
@@ -197,6 +207,31 @@ void main() {
         );
       },
     );
+
+    test('tracker rejects invalid timing from a custom policy', () {
+      const invalidPolicies = [
+        _FixedAcceleration(2, smoothingWindow: Duration(milliseconds: -1)),
+        _FixedAcceleration(2, inactivityTimeout: Duration.zero),
+        _FixedAcceleration(2, inactivityTimeout: Duration(milliseconds: -1)),
+      ];
+      for (final custom in invalidPolicies) {
+        tracker.reset(Duration.zero);
+        expect(
+          () => tracker.sample(
+            delta: 30000,
+            timestamp: const Duration(milliseconds: 10),
+            policy: custom,
+          ),
+          throwsA(
+            isA<ArgumentError>().having(
+              (error) => error.message,
+              'message',
+              'Invalid acceleration timing configuration.',
+            ),
+          ),
+        );
+      }
+    });
 
     test('steady speed has the same gain at different sample frequencies', () {
       final gains = <int>[];
