@@ -12,9 +12,9 @@ topics:
   - haptics
 
 screenshots:
-  - description: Generic
+  - description: Generic precision dial
     path: example/screenshots/generic.png
-  - description: Grad Based
+  - description: Grad-based precision dial
     path: example/screenshots/grad_based.png
 
 environment:
