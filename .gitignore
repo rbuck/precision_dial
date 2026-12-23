@@ -14,6 +14,9 @@ coverage/
 # Library
 *.lock
 
+# Generated documentation
+/doc/api/
+
 # IDEs
 .idea/
 .vscode/
